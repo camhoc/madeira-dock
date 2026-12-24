@@ -42,5 +42,30 @@ int main(void)
     assert(!dock_method_is(base, NULL, 8, jan->engine_user));
     object = NULL;
     assert(!dock_method_is(base, &object, 8, jan->engine_user));
-    puts("PASS: exact client selection, unknown/partial/changed hash rejection and mismatched method rejection; friends pinned for January only");
+    /* dock-client-202611: the Nov 13 2026 build. Same called methods; four IClientUserMap
+     * slots moved up by one (a method was inserted at slot 80). */
+    const struct dock_client_layout *nov = dock_client_layout(
+        "669fa08e259277fbf5a1dfe15ce88afe734e89151194304b44d92f418dcc985b");
+    assert(nov && nov != jan && nov != sep && nov->revision == 202611);
+    strcpy(changed, nov->sha256); changed[0] = '7';
+    assert(!dock_client_layout(changed));
+    assert(!dock_client_layout("669fa08e259277fbf5a1dfe15ce88afe734e89151194304b44d92f418dcc985"));
+    assert(nov->engine_user == 0x9aa4b0 && nov->ceg_request == 0x884890 && nov->launch == 0x874f20);
+    assert(nov->slot_subscribed == 182 && nov->slot_subscriptions == 183 &&
+           nov->slot_can_offline == 215 && nov->slot_logon_offline == 216);
+    assert(jan->slot_subscribed == 181 && jan->slot_subscriptions == 182 &&
+           jan->slot_can_offline == 214 && jan->slot_logon_offline == 215);
+    assert(sep->slot_subscribed == 181 && sep->slot_subscriptions == 182 &&
+           sep->slot_can_offline == 214 && sep->slot_logon_offline == 215);
+    void *user_table[220] = {0}; void **user = user_table;
+    user_table[182] = (void *)(base + nov->subscribed);
+    user_table[216] = (void *)(base + nov->logon_offline);
+    assert(dock_method_is(base, &user, nov->slot_subscribed, nov->subscribed));
+    assert(dock_method_is(base, &user, nov->slot_logon_offline, nov->logon_offline));
+    /* The January slots would land on other methods in the November table. */
+    assert(!dock_method_is(base, &user, jan->slot_subscribed, nov->subscribed));
+    assert(!dock_method_is(base, &user, jan->slot_logon_offline, nov->logon_offline));
+    assert(!dock_method_is(base, &user, nov->slot_subscribed, jan->subscribed));
+    assert(nov->engine_friends == 0x9a8850 && nov->engine_shared == 0x9a9b50 && nov->shared_send == 0x88d020);
+    puts("PASS: exact client selection, unknown/partial/changed hash rejection and mismatched method rejection; friends pinned for January and November only; November slots per layout");
 }

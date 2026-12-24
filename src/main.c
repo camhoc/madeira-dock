@@ -44,10 +44,56 @@ static void event(const char *stage, int32_t value)
     }
 }
 
+/* Madeira: a crash on a thread of Valve's client, or of a DLL it loads, ends
+ * this process before main() writes probe-result. The launcher then waits for
+ * a game that never starts ("Waiting for Steam to confirm this game's
+ * license" with no end). This filter writes the exception code and result 60
+ * first, then hands the exception on unchanged to the filter it replaced
+ * (Valve's client installs its own, which ends the process). Valve's client
+ * may install its filter after this one, so a watcher thread puts this one
+ * back in front, keeping the client's as the next in line. Numbers only.
+ * MADEIRA_DOCK_CRASH_REPORT=0 turns it off. */
+#define SH_HOST_CRASHED 60
+static LPTOP_LEVEL_EXCEPTION_FILTER volatile next_filter;
+static volatile LONG crash_reported;
+
+static LONG WINAPI host_crash_filter(EXCEPTION_POINTERS *info)
+{
+    /* Once only: a client filter that calls back into this one stops here. */
+    if (InterlockedExchange(&crash_reported, 1)) return EXCEPTION_CONTINUE_SEARCH;
+    DWORD code = info && info->ExceptionRecord ? info->ExceptionRecord->ExceptionCode : 0;
+    event("host-unhandled-exception", (int32_t)code);
+    event("probe-result", SH_HOST_CRASHED);
+    LPTOP_LEVEL_EXCEPTION_FILTER next = next_filter;
+    return next ? next(info) : EXCEPTION_CONTINUE_SEARCH;
+}
+
+static void front_crash_filter(void)
+{
+    LPTOP_LEVEL_EXCEPTION_FILTER current = SetUnhandledExceptionFilter(host_crash_filter);
+    if (current && current != host_crash_filter) next_filter = current;
+}
+
+static DWORD WINAPI crash_filter_watch(void *unused)
+{
+    (void)unused;
+    for (;;) {
+        Sleep(250);
+        front_crash_filter();
+    }
+    return 0;
+}
+
 static bool enabled(const wchar_t *name)
 {
     wchar_t value[4];
     return GetEnvironmentVariableW(name, value, 4) == 1 && value[0] == L'1';
+}
+
+static bool wide_off(const wchar_t *name)
+{
+    wchar_t value[4];
+    return GetEnvironmentVariableW(name, value, 4) == 1 && value[0] == L'0';
 }
 
 static bool client_directory(wchar_t *directory)
@@ -146,8 +192,12 @@ static bool identify_client(HANDLE file)
     if (!CryptGetHashParam(hash, HP_HASHVAL, digest, &size, 0) || size != 32) goto done;
     for (unsigned i = 0; i < 32; ++i) sprintf(hex + i * 2, "%02x", digest[i]);
     client_layout = dock_client_layout(hex);
-    if (client_layout && client_layout->revision == 202601) {
-        const char *compat = getenv("MADEIRA_DOCK_CLIENT_202601");
+    /* MADEIRA_DOCK_CLIENT_202601=0 / MADEIRA_DOCK_CLIENT_202611=0 turn one adapter off
+     * (rejection 30, as for an unknown build). The September table has no switch. */
+    if (client_layout && client_layout->revision != 202609) {
+        char name[40];
+        snprintf(name, sizeof(name), "MADEIRA_DOCK_CLIENT_%d", client_layout->revision);
+        const char *compat = getenv(name);
         if (compat && !strcmp(compat, "0")) client_layout = NULL;
     }
     event("session-client-adapter", client_layout ? client_layout->revision : 0);
@@ -169,6 +219,18 @@ static FARPROC symbol(HMODULE module, const char *name)
     FARPROC address = GetProcAddress(module, name);
     event(name, address != NULL);
     return address;
+}
+
+/* One text line in the same report: folder paths only, no account data. The
+ * caller passes valid UTF-8 without line breaks (the app reads the report as UTF-8). */
+void sh_report_text(const char *key, const char *value)
+{
+    fprintf(stderr, "[steam-host] ml1830 %s=%s\n", key, value);
+    fflush(stderr);
+    if (report) {
+        fprintf(report, "[steam-host] ml1830 %s=%s\n", key, value);
+        fflush(report);
+    }
 }
 
 static uint64_t now_ms(void) { return GetTickCount64(); }
@@ -246,6 +308,12 @@ int main(int argc, char **argv)
     if (!log_length) wcscpy(path, L"C:\\madeira-steamhost-probe.txt");
     if (log_length < PATH_CAP) report = _wfopen(path, L"w");
     event("probe-start-bits", (int32_t)(sizeof(void *) * 8));
+    if (!wide_off(L"MADEIRA_DOCK_CRASH_REPORT")) {
+        front_crash_filter();
+        HANDLE watch = CreateThread(NULL, 0, crash_filter_watch, NULL, 0, NULL);
+        event("host-crash-report", watch != NULL);
+        if (watch) CloseHandle(watch);
+    }
     mutex = CreateMutexW(NULL, FALSE, L"Local\\MadeiraSteamHostProbe");
     if (!mutex || GetLastError() == ERROR_ALREADY_EXISTS) {
         event("another-probe-or-mutex-error", 1);

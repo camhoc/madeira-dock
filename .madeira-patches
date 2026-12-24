@@ -1,0 +1,1 @@
+This commit already holds every patch in Madeira's build/dock-patches. apply.sh reads this file and does nothing.

@@ -14,6 +14,14 @@ PE timestamp 1769726215. `MADEIRA_DOCK_CLIENT_202601=0` disables this adapter.
 `[steam-host] ml1860 session-client-adapter=202601` identifies selection;
 it is not authentication or entitlement evidence.
 
+dock-client-202611 adds the November 13 2026 build:
+`669fa08e259277fbf5a1dfe15ce88afe734e89151194304b44d92f418dcc985b`,
+26,787,480 bytes, PE timestamp 1794535322. `MADEIRA_DOCK_CLIENT_202611=0`
+disables this adapter (rejection 30, as for an unknown build).
+`[steam-host] ml1860 session-client-adapter=202611` identifies selection.
+See "November 2026 build" below: four IClientUserMap slots moved, so slots
+are now per layout too.
+
 ## Provenance and independent inspection
 
 Fetched from Valve on 2026-09-24 via HTTPS:
@@ -133,8 +141,8 @@ calls the slots below. The CDN still serves manifest
 version 1769731672 and the same `bins_win32` archive (SHA-256 matches the
 manifest); its steamclient64.dll has the pinned January fingerprint, and
 `tools/check-client-layout.py` passes on it. The September DLL is no longer
-served, so **friends support is for the January adapter only**; on
-September (or any other build) the friends feature reports unavailable and
+served, so **friends support is for the January adapter only** (the November
+2026 adapter, below, pins it as well); on September (or any other build) the friends feature reports unavailable and
 the launch proceeds as before.
 
 Accessor: CSteamClient slot **13** (`0x943510`). Its instructions are
@@ -236,3 +244,87 @@ status sender `0x590850` needs logon state 4 and drops an unchanged status
 
 Service calls use EMsg 151 with header field 12 target_job_name; Dock sends
 `Chat.RequestFriendPersonaStates#1` this way (no response is read).
+
+## November 2026 build (dock-client-202611, inspected 2026-12-06)
+
+**File and provenance.** Fetched from Valve on 2026-12-06 via HTTPS:
+`https://client-update.akamai.steamstatic.com/steam_client_win64`, manifest
+version 1794536281, package `bins_win64.zip.119a215939f1426cff28bdf03a5c55fcd865720c`
+(64,658,652 bytes), whose SHA-256
+`5c9337cc6712adc696db81d483cc63663559bcf8604539f6b745883f505526d6` matches the
+manifest. Its steamclient64.dll is byte-identical to the copy from the owner's
+auto-updated Windows PC (SHA-256 `669fa08e...`, PE timestamp 1794535322 =
+2026-11-13 02:02 UTC). Authenticode, checked on Linux without executing the DLL:
+the PE image hash (SHA-256) equals the signed SpcIndirectData digest, the content
+messageDigest matches, the RSA signature over the signed attributes verifies
+with the signer certificate (CN=Valve Corp., O=Valve Corp., Bellevue, WA, US),
+and that certificate chains to DigiCert Trusted Root G4 through DigiCert Trusted
+G4 Code Signing RSA4096 SHA384 2021 CA1 (`openssl verify`, system roots). The
+same check passes on the January DLL from `bins_win32` (manifest 1769731672,
+still served). Not a Windows WinVerifyTrust run.
+**UNPROVEN:** that the players' file is this one. The 49 kept Get Help reports
+(code 30) carry client-pe-timestamp=1794535322 but never kept the hash.
+
+**RTTI.** Offset-zero vtables: CSteamClient `0x138f580` (83 slots; January 81,
+two appended at 80-81), IClientUserMap `0x1357d28`, IClientAppManagerMap
+`0x135f708` (115; two appended), IClientFriendsMap `0x135b2f0`,
+IClientSharedConnectionMap `0x1367f68`.
+
+**Slots: not unchanged this time.** Each IClientUserMap wrapper was named by
+its RIP-relative LEA and the whole table compared with January: one method,
+`OnSiteAssociationApproval`, is inserted at slot 80, so every IClientUserMap
+slot from 80 up moved by one, and January's last slot (259,
+SaveHardwareInformationToAccount, not called) is gone, so both tables still have
+260 slots. Called slots that moved:
+
+| Method | Sep/Jan slot | Nov slot | Nov RVA |
+| --- | ---: | ---: | --- |
+| BIsSubscribedApp | 181 | 182 | 0x75d640 |
+| GetSubscribedApps | 182 | 183 | 0x7ba890 |
+| CanLogonOffline | 214 | 215 | 0x764ef0 |
+| LogOnOffline | 215 | 216 | 0x877580 |
+
+On the November table, slot 181 is BGetDurationControlExtendedResults and 214
+is BTextFilterIgnoresFriends: calling the old numbers would call the wrong
+methods. Dock therefore takes these four slots from the layout
+(`slot_subscribed`, `slot_subscriptions`, `slot_can_offline`,
+`slot_logon_offline`; 181/182/214/215 for September and January). Unchanged:
+IClientUserMap 1, 4, 5, 6, 49, 50, 56, 67, 70, 71; IClientAppManagerMap 2, 5;
+every pinned IClientFriendsMap slot; IClientSharedConnectionMap 0, 2;
+CSteamClient 8, 13, 33, 43, 69.
+
+**CSteamClient accessors.** Slots 8, 13, 43 and 69 are instruction-identical
+to January after address normalisation and return `ClientInterfaces_t+0x18`,
+`+0x20`, `+0x90` and `+0x118`. The bundle constructor stores the objects built
+at `0x76f810` (IClientUserMap), `0x76d740` (IClientFriendsMap), `0x76cfc0`
+(IClientAppManagerMap) and `0x76ecd0` (IClientSharedConnectionMap) into exactly
+those fields (calls at `0xa52dbc`, `0xa52bd4`, `0xa52dd6`, `0xa52cd2`). Slot 33
+(GetAPICallResult forwarder) has reordered loads only: it still calls `this`
+slot 14 and then slot 24 of the result with the same five arguments.
+
+**Wrappers.** All 30 called (and pinned) wrappers were disassembled through
+their first return and compared with January after normalising addresses: the
+only differences are the known equivalent sign test (`cmpl $0,x; jl` became
+`mov x,reg; shr $31,reg; test; jne`), so argument registers, stack widths and
+return widths are unchanged. IPC function IDs: unchanged for every wrapper
+except BIsSubscribedApp, GetSubscribedApps, CanLogonOffline (`0xe391b9f3`),
+LogOnOffline (`0x706f013e`), LaunchApp, GetAppInstallDir,
+AllocateSharedConnection (`0x309e42df`) and SendMessage (`0x8ad70ab0`). These
+are serialized by Valve's wrapper and matched by Valve's server in the same
+DLL; Dock never uses them. `tools/check-client-layout.py` checks them per
+revision.
+
+**Constants Dock relies on, same counts in both builds:** the
+RequestCustomBinaries dispatcher `cmp eax,0x8711e2c`; callback 1020025
+(`0xf9079`) and 1020024 (`0xf9078`) immediates; the launch callback 1270027
+posted with size 524 (`0x20c`) at both sites; the
+"OnDRMDownloadJobFinish: %u (%s)" string and clientjobrequestcustombinary.cpp.
+
+**Friends.** Pinned for November too (same slots, same names, same IPC IDs
+for IClientFriendsMap, identical wrappers apart from the sign test).
+
+`tools/check-client-layout.py` passes on both the November and January DLLs,
+including the negative control (slot 70 GetCustomBinariesState fails the
+RequestCustomBinaries check) and a name check for every moved slot. Device
+behaviour is unproven until a device runs Dock on this client.
+

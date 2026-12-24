@@ -14,7 +14,8 @@ static const struct dock_client_layout layouts[] = {
         0x7324e0, 0x735670, 0x792860, 0x83f0f0, 0x758760,
         0x84e8b0,
         0x77e460, 0x73cbb0, 0x8415d0,
-        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        181, 182, 214, 215
     },
     {
         "71b391fe9f3e2006cbc81a5c75eef3eb4186012deabfdb2c8b7e8d4850ecf640", 202601,
@@ -26,7 +27,23 @@ static const struct dock_client_layout layouts[] = {
         0x943510, 0x752d60, 0x7526f0, 0x7542b0, 0x753c20,
         0x753250, 0x754aa0, 0x812f10, 0x81f0a0, 0x81f4f0,
         0x768a20, 0x848460, 0x82e020,
-        0x9447d0, 0x70a0b0, 0x832cb0
+        0x9447d0, 0x70a0b0, 0x832cb0,
+        181, 182, 214, 215
+    },
+    {
+        /* dock-client-202611: Nov 13 2026 build (PE timestamp 1794535322), Valve CDN
+         * steam_client_win64 manifest 1794536281. See CLIENT_LAYOUTS.md. */
+        "669fa08e259277fbf5a1dfe15ce88afe734e89151194304b44d92f418dcc985b", 202611,
+        0x9aa4b0, 0x9a8060, 0x9a81f0,
+        0x8772a0, 0x75e0e0, 0x7513f0, 0x756c00, 0x88fcf0, 0x8a0450,
+        0x75a320, 0x75d640, 0x7ba890, 0x874f20, 0x780950,
+        0x884890,
+        0x7a6490, 0x764ef0, 0x877580,
+        0x9a8850, 0x797b70, 0x7974e0, 0x7990d0, 0x798a30,
+        0x798060, 0x7998c0, 0x86c420, 0x878b90, 0x878ff0,
+        0x7adc20, 0x8a32a0, 0x888020,
+        0x9a9b50, 0x74e460, 0x88d020,
+        182, 183, 215, 216
     }
 };
 const struct dock_client_layout *dock_client_layout(const char *sha256)

@@ -18,6 +18,18 @@ block = re.search(r'"' + fingerprint + r'",\s*(\d+),([^}]+)', source)
 assert block, 'Unknown SHA-256; never infer a layout from similar metadata'
 rvas = [int(x, 16) for x in re.findall(r'0x[0-9a-f]+', block[2])]
 assert len(rvas) == 34
+revision = int(block[1])
+# (dock-client-202611) per-layout IClientUserMap slots: subscribed, subscriptions,
+# can_offline, logon_offline (the four plain numbers after the RVAs).
+slots_tail = [int(x) for x in re.findall(r',\s*(\d+)\b', block[2][list(re.finditer(r'0x[0-9a-f]+', block[2]))[-1].end():])]
+assert len(slots_tail) == 4, slots_tail
+s_sub, s_subs, s_can, s_off = slots_tail
+# IPC function IDs of wrappers whose ID differs between builds (wrapper and server are
+# in the same DLL, so Dock never uses these; they bind the slot to the method).
+IPC = {'CanLogonOffline': {202611: 0xe391b9f3}, 'LogOnOffline': {202611: 0x706f013e},
+       'AllocateSharedConnection': {202611: 0x309e42df}, 'SendMessage': {202611: 0x8ad70ab0}}
+def ipc(name, default):
+    return IPC.get(name, {}).get(revision, default)
 pe = struct.unpack_from('<I', raw, 0x3c)[0]
 assert raw[pe:pe+4] == b'PE\0\0' and struct.unpack_from('<H', raw, pe+4)[0] == 0x8664
 sections = struct.unpack_from('<H', raw, pe+6)[0]
@@ -49,10 +61,10 @@ def vtable(name):
     return candidates[0]
 
 groups = [('CSteamClient',[8,33,43],rvas[:3]),
-          ('IClientUserMap',[1,4,6,49,50,56,67,181,182],rvas[3:12]),
+          ('IClientUserMap',[1,4,6,49,50,56,67,s_sub,s_subs],rvas[3:12]),
           ('IClientAppManagerMap',[2,5],rvas[12:14]),
           ('IClientUserMap',[71],rvas[14:15]),
-          ('IClientUserMap',[5,214,215],rvas[15:18]),
+          ('IClientUserMap',[5,s_can,s_off],rvas[15:18]),
           ('CSteamClient',[13],rvas[18:19]),
           ('IClientFriendsMap',[7,10,13,14,23,93,215,194,195,4,5,32],rvas[19:31]),
           ('CSteamClient',[69],rvas[31:32]),
@@ -85,10 +97,10 @@ print('PASS: IClientUserMap slot 71 names RequestCustomBinaries (IPC function 0x
 # Offline logon: the three wrappers must name their own methods and serialize
 # their IPC function IDs, as above.
 for rva, name, function_id in ((rvas[15], 'GetLogonState', 0xb3679023),
-                               (rvas[16], 'CanLogonOffline', 0xe391b9f0),
-                               (rvas[17], 'LogOnOffline', 0x706f013f)):
+                               (rvas[16], 'CanLogonOffline', ipc('CanLogonOffline', 0xe391b9f0)),
+                               (rvas[17], 'LogOnOffline', ipc('LogOnOffline', 0x706f013f))):
     assert names_method(rva, name, function_id), f'{name} is not at its pinned slot'
-print('PASS: IClientUserMap slots 5/214/215 name GetLogonState, CanLogonOffline, LogOnOffline')
+print(f'PASS: IClientUserMap slots 5/{s_can}/{s_off} name GetLogonState, CanLogonOffline, LogOnOffline')
 
 # Friends: each called IClientFriendsMap wrapper must name its own method and
 # serialize its IPC function ID. Builds without friends pins skip this.
@@ -109,8 +121,25 @@ if any(rvas[19:31]):
 # interface stored at 0x118, where the bundle constructor puts the
 # IClientSharedConnectionMap it creates.
 if any(rvas[31:34]):
-    for rva, name, function_id in ((rvas[32], 'AllocateSharedConnection', 0x309e429d),
-                                   (rvas[33], 'SendMessage', 0x8ad70af2)):
+    for rva, name, function_id in ((rvas[32], 'AllocateSharedConnection', ipc('AllocateSharedConnection', 0x309e429d)),
+                                   (rvas[33], 'SendMessage', ipc('SendMessage', 0x8ad70af2))):
         assert names_method(rva, name, function_id), f'{hex(rva)} is not {name}'
     assert b'\x48\x8b\x83\x18\x01\x00\x00' in image[rvas[31]:rvas[31]+0x80], 'slot 69 does not return the 0x118 interface'
     print('PASS: CSteamClient slot 69 and IClientSharedConnectionMap slots 0/2 (AllocateSharedConnection, SendMessage)')
+
+# (dock-client-202611) the subscribed/subscriptions slots must name their methods too: a
+# build that inserts a method shifts them (November 2026: slot 80, +1 from there on).
+for rva, name in ((rvas[10], 'BIsSubscribedApp'), (rvas[11], 'GetSubscribedApps'), (rvas[3], 'LogOn'),
+                  (rvas[4], 'BLoggedOn'), (rvas[5], 'BConnected'), (rvas[9], 'BIsGameRunning'),
+                  (rvas[12], 'LaunchApp'), (rvas[13], 'GetAppInstallDir')):
+    code = image[rva:rva+0x200]
+    assert any(image[rva+i+7+struct.unpack_from('<i', code, i+3)[0]:][:len(name)+1] == name.encode()+b'\0'
+               for i in range(len(code)-7) if code[i] in (0x48, 0x4c) and code[i+1] == 0x8d and code[i+2] & 0xc7 == 0x05), \
+        f'{hex(rva)} is not {name}'
+print(f'PASS: IClientUserMap slots {s_sub}/{s_subs} name BIsSubscribedApp, GetSubscribedApps (and LogOn, BLoggedOn, BConnected, BIsGameRunning, LaunchApp, GetAppInstallDir by name)')
+
+# Negative control: the slot before RequestCustomBinaries (70, GetCustomBinariesState)
+# must fail the slot-71 name check.
+slot70 = struct.unpack_from('<Q', image, vtable('IClientUserMap')+8*70)[0]-base
+assert not names_method(slot70, 'RequestCustomBinaries', 0x08711e2c), 'negative control: slot 70 passed the slot-71 check'
+print('PASS: negative control, slot 70 fails the RequestCustomBinaries check')

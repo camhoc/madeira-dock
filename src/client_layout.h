@@ -14,7 +14,7 @@ struct dock_client_layout {
     /* ml1990: IClientUserMap slot 71, RequestCustomBinaries (see CLIENT_LAYOUTS.md). */
     uintptr_t ceg_request;
     /* Offline logon: IClientUserMap slots 5 GetLogonState, 214 CanLogonOffline,
-     * 215 LogOnOffline (see CLIENT_LAYOUTS.md). Valve's client decides whether the
+     * 215 LogOnOffline (215/216 on the November 2026 build: slot_* below; see CLIENT_LAYOUTS.md). Valve's client decides whether the
      * account may log on offline, from the offline logon ticket it fetched itself
      * during an earlier online logon. */
     uintptr_t logon_state, can_offline, logon_offline;
@@ -30,6 +30,11 @@ struct dock_client_layout {
         friend_game, friend_presence, friend_invite, friend_join_lobby, friend_join_presence,
         persona_state, set_persona_state, request_user_info,
         engine_shared, shared_allocate, shared_send;
+    /* (dock-client-202611) IClientUserMap slots of BIsSubscribedApp, GetSubscribedApps,
+     * CanLogonOffline and LogOnOffline. The November 2026 build inserted one method at
+     * slot 80 (OnSiteAssociationApproval), so these moved up by one (181/182/214/215 ->
+     * 182/183/215/216); every other called slot is unchanged. Per layout, never assumed. */
+    unsigned slot_subscribed, slot_subscriptions, slot_can_offline, slot_logon_offline;
 };
 const struct dock_client_layout *dock_client_layout(const char *sha256);
 bool dock_method_is(uintptr_t module, void *object, unsigned slot, uintptr_t rva);
