@@ -250,7 +250,7 @@ authentication/ownership checks are unchanged. Device login remains unproven.
 Log 60 confirms client loading works after ml1850. Its normal return 30 was
 the exact-client gate: the device has the official January DLL rather than the
 previous PC build. Dock now selects one of two exact, independently inspected
-layouts. See [CLIENT_LAYOUTS.md](docs/CLIENT_LAYOUTS.md) for provenance, ABI
+layouts. See [CLIENT_LAYOUTS.md](CLIENT_LAYOUTS.md) for provenance, ABI
 checks and limits. MADEIRA_DOCK_CLIENT_202601=0 disables the January adapter.
 The compatibility probe passes with login disabled; device token authentication
 and game launch remain unproven. Original authentication/ownership gates remain.

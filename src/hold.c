@@ -98,7 +98,7 @@ bool sh_hold_poll(struct sh_hold *hold, const struct sh_observer *o)
         if (!Process32FirstW(snapshot, &process)) break;
         do {
             uint32_t pid = process.th32ProcessID, parent = process.th32ParentProcessID;
-            if (!pid || pid == hold->self) continue;
+            if (!pid || pid == hold->self || (hold->ignore && pid == hold->ignore)) continue;
             struct sh_hold_entry *entry = find_entry(hold, pid);
             if (entry) {
                 entry->last_seen_ms = now;

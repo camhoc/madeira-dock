@@ -28,6 +28,7 @@ struct sh_hold {
     uint64_t polled_at;
     bool holding;
     uint32_t self;
+    uint32_t ignore;                  /* dock-web-helper: a child of this host that is not the game's, or 0 */
     const wchar_t *listed;            /* MADEIRA_DOCK_KEEP_ALIVE's image names, or NULL */
     wchar_t windows_dir[MAX_PATH];
 };

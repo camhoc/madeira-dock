@@ -9,6 +9,7 @@
 #include "hold.h"
 #include "scm.h"
 #include "validation.h"
+#include "webhelper.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -314,6 +315,38 @@ static bool wide_flag(const wchar_t *name, wchar_t expected)
 {
     wchar_t value[4] = {0};
     return GetEnvironmentVariableW(name, value, 4) == 1 && value[0] == expected;
+}
+
+/* dock-web-helper: starts Valve's web helper and waits, bounded, until it
+ * serves this host. Valve's client keeps being served meanwhile. Whatever
+ * happens the launch goes on; false only for a malformed callback.
+ */
+static bool web_helper_bring_up(struct sh_web_helper *helper, HMODULE module, const struct sh_api *api,
+                                const struct sh_observer *o, int32_t pipe)
+{
+    if (!sh_web_helper_start(helper, module, o)) return true;
+    uint64_t begin = o->now_ms();
+    int32_t code = 0;
+    while (!InterlockedCompareExchange(&interrupted, 0, 0)) {
+        for (unsigned batch = 0; batch < 64; ++batch) {
+            struct sh_callback cb = {0};
+            if (!api->get_callback(pipe, &cb)) break;
+            bool valid = cb.id > 0 && cb.size >= 0 && (!cb.size || cb.data);
+            api->free_callback(pipe);
+            if (!valid) return false;
+        }
+        if (sh_web_helper_ready()) {
+            o->event("web-helper-ready-ms", (int32_t)(o->now_ms() - begin));
+            return true;
+        }
+        if (!sh_web_helper_alive(helper, &code)) return true;   /* its exit code is reported at the end */
+        if (o->now_ms() - begin >= SH_WEB_HELPER_WAIT_MS) {
+            o->event("web-helper-late", 1);
+            return true;
+        }
+        o->sleep_ms(50);
+    }
+    return true;
 }
 
 /* Returns 0 once every started job reported success, or at once when the
@@ -784,6 +817,7 @@ int sh_launch(HMODULE module, void *engine, void *client_user,
     uint64_t dock_view_last = 0;
     struct sh_friends friends;
     bool friends_started = false;
+    struct sh_web_helper web_helper = {0};   /* dock-web-helper; declared here so every `goto done` finds it set */
     /* ml1990: the public app sets MADEIRA_STEAM_HOST_CEG=1 only for an app
      * whose depot manifests flag CustomExecutable files, and records them in
      * the manifest's CheckGuid block. Failure never launches the game.
@@ -850,6 +884,10 @@ int sh_launch(HMODULE module, void *engine, void *client_user,
         o->event("launch-steamapi-probe", dock_probe_last);
     }
     SetConsoleCtrlHandler(on_control, TRUE);
+    if (sh_web_helper_wanted() && !web_helper_bring_up(&web_helper, module, api, o, pipe)) {   /* needs the published pid; before the game asks */
+        result = SH_CALLBACK_INVALID;
+        goto done;
+    }
     uint64_t gameid = appid;
     uint64_t call = ((launch_fn)(*(void ***)manager)[2])(manager, &gameid, launch_option, 0, user_arguments);
     o->event("launch-request-submitted", call != 0);
@@ -903,6 +941,7 @@ int sh_launch(HMODULE module, void *engine, void *client_user,
     enum sh_keep_alive_mode keep_mode = sh_keep_alive_mode(keep_length ? keep_value : NULL);
     static struct sh_hold hold;
     sh_hold_init(&hold, keep_mode == SH_KEEP_ALIVE_OFF ? NULL : keep_value);
+    hold.ignore = web_helper.pid;   /* dock-web-helper: Dock's own child, not the game's */
     uint64_t held_since = 0;
     bool held = false;
     result = 44;
@@ -1069,6 +1108,7 @@ int sh_launch(HMODULE module, void *engine, void *client_user,
     }
 done:
     if (friends_started) sh_friends_end(&friends);
+    sh_web_helper_end(&web_helper, o);
     view_mirror_restore(&dock_view);   /* dock-steam-views: before the 64-bit restore below (the same key without Wow6432Node) */
     SetConsoleCtrlHandler(on_control, FALSE);
     bool restored = true;
