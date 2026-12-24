@@ -841,6 +841,10 @@ int sh_launch(HMODULE module, void *engine, void *client_user,
             if (result) goto done;
             result = 42;
         }
+    } else if (wide_flag(L"MADEIRA_DOCK_CLIENT_SERVICE", L'1')) {
+        /* [dock-client-service] Off unless set to 1. Never decides whether
+         * the game launches: without the service it runs as before. */
+        sh_client_service_prepare(o, module);
     }
     /* [dock-code42-log] Both opens are tried so the log names which key (if
      * either) is missing; the result is the same as before: either one

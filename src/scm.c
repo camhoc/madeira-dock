@@ -37,6 +37,10 @@ static const wchar_t started_event_name[] = L"__wine_SvcctlStartedEvent";
 
 /* The service manager this host started; NULL when it was already running. */
 static HANDLE manager_process;
+/* [dock-client-service] This host started Valve's client service for a game
+ * without custom executables, so host exit stops it even when the service
+ * manager belongs to the session. */
+static bool client_service_started;
 
 static DWORD start_manager(const struct sh_observer *o, SC_HANDLE *manager, const char *started_stage)
 {
@@ -377,9 +381,37 @@ static enum sh_service_stop stop_client_service(const struct sh_observer *o)
     return sh_service_stop_outcome(running, stopped, gone, ended);
 }
 
+/* [dock-client-service] scm.h */
+static bool client_service_running(void)
+{
+    SC_HANDLE manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT);
+    if (!manager) return false;
+    SC_HANDLE service = OpenServiceW(manager, steam_service, SERVICE_QUERY_STATUS);
+    SERVICE_STATUS_PROCESS status = {0};
+    bool running = service && query_state(service, &status) && status.dwCurrentState == SERVICE_RUNNING;
+    if (service) CloseServiceHandle(service);
+    CloseServiceHandle(manager);
+    return running;
+}
+
+int32_t sh_client_service_prepare(const struct sh_observer *o, HMODULE client)
+{
+    bool before = client_service_running();
+    int32_t result = sh_ceg_scm_prepare(o, client);
+    /* Even a start that reported an error may have left a process behind. */
+    client_service_started = !before;
+    if (!result && !client_service_running()) result = -1;
+    o->event("client-service", result);
+    return result;
+}
+
 void sh_ceg_scm_release(const struct sh_observer *o)
 {
-    if (!manager_process) return;
+    if (!manager_process) {
+        if (client_service_started) o->event("client-service-stop", stop_client_service(o));
+        client_service_started = false;
+        return;
+    }
     bool alive = WaitForSingleObject(manager_process, 0) != WAIT_OBJECT_0;
     o->event("ceg-service-stop", alive ? stop_client_service(o) : SH_SERVICE_STOP_FAILED);
     bool ended = !alive;

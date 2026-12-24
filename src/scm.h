@@ -14,8 +14,16 @@
  * never writes service registration or starts a service.
  */
 int32_t sh_ceg_scm_prepare(const struct sh_observer *o, HMODULE client);
-/* Host exit: only if this host started the service manager, stop Valve's
- * client service (bounded) and end that service manager. Otherwise no-op.
+/* [dock-client-service] The same for a game without custom executables:
+ * Valve's client asks its service for work after the game starts, and with no
+ * service it tries steamservice.dll in this process, which does not load.
+ * Reports client-service: 0 the service runs, -1 it does not stay up, -4 / -5
+ * as above. The caller launches the game whatever this returns.
+ */
+int32_t sh_client_service_prepare(const struct sh_observer *o, HMODULE client);
+/* Host exit: if this host started the service manager, stop Valve's client
+ * service (bounded) and end that service manager. If it only started the
+ * service (sh_client_service_prepare), stop the service. Otherwise no-op.
  */
 void sh_ceg_scm_release(const struct sh_observer *o);
 /* ml2014: `dockhost.exe --start-services` (Madeira's one-time-install batch):
