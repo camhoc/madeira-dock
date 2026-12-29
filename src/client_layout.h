@@ -35,6 +35,18 @@ struct dock_client_layout {
      * slot 80 (OnSiteAssociationApproval), so these moved up by one (181/182/214/215 ->
      * 182/183/215/216); every other called slot is unchanged. Per layout, never assumed. */
     unsigned slot_subscribed, slot_subscriptions, slot_can_offline, slot_logon_offline;
+    /* dock-steam-input: CSteamClient slot 66 GetIClientControllerSerialized(hPipe), then
+     * IClientControllerSerializedMap ActivateConfig at slot_activate (it moves between
+     * builds). Desktop Steam's SteamUI makes this call when the controller engine asks
+     * for a layout (k_EControllerAction_RequestConfigActivation); Dock runs no SteamUI.
+     * Zero where a build was not inspected: the test call is then unavailable. See
+     * CLIENT_LAYOUTS.md, "Steam Input activation". */
+    uintptr_t engine_controller, controller_activate;
+    unsigned slot_activate;
+    /* IClientControllerSerializedMap LoadConfigFromVDFString at slot_load (it logs Valve's
+     * "Add to Config Cache Request"); SteamUI calls it before ActivateConfig. */
+    uintptr_t controller_load;
+    unsigned slot_load;
 };
 const struct dock_client_layout *dock_client_layout(const char *sha256);
 bool dock_method_is(uintptr_t module, void *object, unsigned slot, uintptr_t rva);
