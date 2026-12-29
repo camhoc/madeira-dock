@@ -328,3 +328,86 @@ including the negative control (slot 70 GetCustomBinariesState fails the
 RequestCustomBinaries check) and a name check for every moved slot. Device
 behaviour is unproven until a device runs Dock on this client.
 
+
+## Steam Input activation (dock-steam-input, test only)
+
+Desktop Steam's SteamUI.dll, not the client, activates a game's controller layout.
+The controller engine asks for it (`k_EControllerAction_RequestConfigActivation`);
+SteamUI gets IClientControllerSerialized from IClientEngine slot 66
+(GetIClientControllerSerialized(hPipe)), calls LoadConfigFromVDFString with the
+layout text it read itself, then ActivateConfig. Dock runs no SteamUI, so a game
+opted in to Steam Input (for example Deadlock, mask ffff) gets no layout: Valve's
+controller.txt never logs `Add to Config Cache Request` or `Queueing activation`.
+
+Pinned for the November 2026 build only:
+- CSteamClient slot 66 RVA `0x9a86b0`: returns the per-pipe bundle field +0x60, where
+  the bundle constructor (0x1389a7bc0) stores the IClientControllerSerializedMap it creates.
+- IClientControllerSerializedMap slot 37 RVA `0x7490c0`: `void ActivateConfig(uint32
+  controllerIndex, AppId_t appId, bool)`, IPC function `0xe4de7557`. Server slot 37
+  reaches CSteamController slot 109, which checks index < 16 and queues the activation.
+  The bool's meaning is unknown (SteamUI passes a per-job flag).
+
+Map slots move between builds (ActivateConfig 40/38/37, LoadConfigFromVDFString
+38/35/34 in January/September/November), so they are per layout.
+tools/check-client-layout.py checks the name, IPC ID and a negative control (slot 36).
+
+`MADEIRA_DOCK_INPUT_ACTIVATE=1` (bool false) or `2` (bool true) turns the test on: once
+the game runs, Dock calls ActivateConfig(0, app, bool) 3, 10 and 30 s in. Reports
+`input-activate-available` (0, or the mode) and `input-activate` (calls made).
+Off by default. LoadConfigFromVDFString is not called yet, so the engine may have no
+layout to activate; Valve's controller.txt shows what happened.
+
+### Test 2: load the game's own layout first
+
+Device result of test 1 (Deadlock, November build): Valve's controller.txt logged
+`Queueing activation for controller: 0 app: 1422450` for each call and PollState 1 -> 2,
+but no `Add to Config Cache Request`, so an empty layout was activated.
+
+LoadConfigFromVDFString is IClientControllerSerializedMap slot 34 on the November build
+(RVA `0x876520`, IPC `0x35617405`; slots 33 and 35 fail the name check). The engine
+function (CSteamController slot 107) logs `Add to Config Cache Request %u %u` and queues
+the layout. Arguments: controller index, app ID, layout text, an optional string (NULL
+here), a 64-bit value (0 here) and a required 28-byte source descriptor; SteamUI fills it
+`{1, 0, -1, 0, -1, 0, kind}` with kind 4 for apps 769, 250820 and 330050, else 1.
+
+The layout text comes from the game's own action manifest. Deadlock ships
+`steam_input_manifest.vdf` ("In Game Actions"), whose `configurations` block names one
+file per controller type (`controller_xbox360` -> `xbox_360_mapping.vdf`, ...) beside it.
+Dock searches the verified install folder for that file name (at most 6 folders deep,
+50 000 entries, no reparse points), reads the path for `MADEIRA_DOCK_INPUT_TYPE` (default
+`controller_xbox360`, then `controller_xboxone`) with src/input_manifest.c, which accepts
+plain relative paths only, and calls LoadConfigFromVDFString before each ActivateConfig.
+Reports: `input-manifest-found`, `input-manifest-bytes`, `input-layout-named`,
+`input-layout-bytes`, `input-load`.
+
+### Test 4: the overlay flag (works on device, 2026-12-28)
+
+Deadlock's `CCitadelSteamInputHandler` (client.dll) starts Steam Input only when convar
+`steam_inputhandler_enabled` (default 1) is set and `ISteamUtils::IsOverlayEnabled()` is
+true. It retries every frame. Valve's client answers that by calling `IsOverlayEnabled`
+in the `GameOverlayRenderer64.dll` that steam_api loads into the game. That export is
+`movzx eax, byte [rip+d]; ret`. The overlay sets the byte only after hooking presents and
+meeting Steam's overlay UI, which never happens under Madeira.
+
+With `MADEIRA_DOCK_INPUT_OVERLAY=1`, Dock (src/input.c) does this for 180 s after launch:
+- finds that module in every process under the install folder;
+- decodes the flag's address from the export's own bytes; any other code shape is left alone;
+- sets the byte.
+
+Madeira's wineserver refuses cross-process writes on iOS. Every Windows process is a
+pseudo-process of one Unix task, though, so Dock checks through the game's handle that the
+module header and the flag read the same from both sides. It writes directly, then reads
+the flag back through the handle. Report: `input-overlay-flag`: 1 set, 2 was already set,
+or a negative number for the step that failed.
+
+Dead ends:
+- Loading a stand-in DLL by remote thread. WriteProcessMemory is denied. Any code in the
+  stand-in hit FEX "NoExec", because the DLL was recorded in Dock's emulator tracker, not
+  the game's.
+- `-joy`. It switches on Source 2's raw SDL joystick path, which has no Deadlock bindings.
+
+Deadlock also needs `env.MADEIRA_X64_IMAGE_NOCOPY = 1` and `pool-split = 1`. Without them
+the JIT pool runs out at panoramauiclient/video64.dll.
+
+Result on device (Deadlock, November client): `input-overlay-flag=1`, then load and
+activate. The controller drives Deadlock through its own Steam Input layout.

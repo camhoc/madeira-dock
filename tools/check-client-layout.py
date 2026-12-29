@@ -16,13 +16,15 @@ fingerprint = hashlib.sha256(raw).hexdigest()
 source = (Path(__file__).resolve().parents[1] / 'src/client_layout.c').read_text()
 block = re.search(r'"' + fingerprint + r'",\s*(\d+),([^}]+)', source)
 assert block, 'Unknown SHA-256; never infer a layout from similar metadata'
-rvas = [int(x, 16) for x in re.findall(r'0x[0-9a-f]+', block[2])]
-assert len(rvas) == 34
+# Fields in table order: 34 RVAs, the four per-layout IClientUserMap slots, then the
+# Steam Input pins (dock-steam-input: CSteamClient slot 66 RVA, ActivateConfig RVA,
+# ActivateConfig slot; zeros where a build was not inspected).
+fields = [int(x, 0) for x in re.findall(r'\b(0x[0-9a-f]+|\d+)\b', block[2])]
+assert len(fields) == 43, len(fields)
+rvas = fields[:34]
 revision = int(block[1])
-# (dock-client-202611) per-layout IClientUserMap slots: subscribed, subscriptions,
-# can_offline, logon_offline (the four plain numbers after the RVAs).
-slots_tail = [int(x) for x in re.findall(r',\s*(\d+)\b', block[2][list(re.finditer(r'0x[0-9a-f]+', block[2]))[-1].end():])]
-assert len(slots_tail) == 4, slots_tail
+slots_tail = fields[34:38]
+input_engine, input_activate, input_slot, input_load, input_load_slot = fields[38:43]
 s_sub, s_subs, s_can, s_off = slots_tail
 # IPC function IDs of wrappers whose ID differs between builds (wrapper and server are
 # in the same DLL, so Dock never uses these; they bind the slot to the method).
@@ -143,3 +145,27 @@ print(f'PASS: IClientUserMap slots {s_sub}/{s_subs} name BIsSubscribedApp, GetSu
 slot70 = struct.unpack_from('<Q', image, vtable('IClientUserMap')+8*70)[0]-base
 assert not names_method(slot70, 'RequestCustomBinaries', 0x08711e2c), 'negative control: slot 70 passed the slot-71 check'
 print('PASS: negative control, slot 70 fails the RequestCustomBinaries check')
+
+# dock-steam-input: CSteamClient slot 66 must return the per-pipe bundle field +0x60
+# (where the bundle constructor stores IClientControllerSerializedMap), and the pinned
+# Map slot must name ActivateConfig and serialize its IPC function ID 0xe4de7557.
+# Negative control: the slot before it fails that check.
+if input_engine or input_activate or input_slot:
+    assert input_engine and input_activate and input_slot, 'partial Steam Input pins'
+    cs = vtable('CSteamClient')
+    assert struct.unpack_from('<Q', image, cs+8*66)[0]-base == input_engine, 'CSteamClient slot 66 moved'
+    assert b'\x48\x8b\x5c\x01\x60' in image[input_engine:input_engine+0x150], 'slot 66 does not return the +0x60 interface'
+    cmap = vtable('IClientControllerSerializedMap')
+    assert struct.unpack_from('<Q', image, cmap+8*input_slot)[0]-base == input_activate, 'ActivateConfig slot moved'
+    assert names_method(input_activate, 'ActivateConfig', 0xe4de7557), 'pinned slot is not ActivateConfig'
+    before = struct.unpack_from('<Q', image, cmap+8*(input_slot-1))[0]-base
+    assert not names_method(before, 'ActivateConfig', 0xe4de7557), 'negative control: slot before ActivateConfig passed'
+    assert input_load and input_load_slot, 'LoadConfigFromVDFString not pinned with ActivateConfig'
+    assert struct.unpack_from('<Q', image, cmap+8*input_load_slot)[0]-base == input_load, 'LoadConfigFromVDFString slot moved'
+    assert names_method(input_load, 'LoadConfigFromVDFString', 0x35617405), 'pinned slot is not LoadConfigFromVDFString'
+    for neighbour in (input_load_slot-1, input_load_slot+1):
+        rva = struct.unpack_from('<Q', image, cmap+8*neighbour)[0]-base
+        assert not names_method(rva, 'LoadConfigFromVDFString', 0x35617405), 'negative control: LoadConfigFromVDFString neighbour passed'
+    print(f'PASS: CSteamClient slot 66 and IClientControllerSerializedMap slots {input_slot} (ActivateConfig, IPC 0xe4de7557) and {input_load_slot} (LoadConfigFromVDFString, IPC 0x35617405)')
+else:
+    print('SKIP: Steam Input activation not pinned for this build (test call unavailable)')

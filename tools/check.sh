@@ -18,7 +18,7 @@ mkdir -p "$output"
 # only adds declarations; macOS and the mingw PE build are unchanged.
 feature=()
 [[ "$(uname -s)" == Linux ]] && feature=(-D_DEFAULT_SOURCE)
-for test in probe validation auth client_layout friends_format; do
+for test in probe validation auth client_layout friends_format input_manifest; do
     "$compiler" -std=c11 -g -O1 -Wall -Wextra -Werror -fsanitize=address,undefined ${feature[@]+"${feature[@]}"} \
         -Isrc "src/$test.c" "tests/test-$test.c" -o "$output/test-$test"
     "$output/test-$test"

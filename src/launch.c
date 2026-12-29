@@ -6,6 +6,7 @@
  */
 #include "launch.h"
 #include "friends.h"
+#include "input.h"
 #include "hold.h"
 #include "scm.h"
 #include "validation.h"
@@ -817,6 +818,7 @@ int sh_launch(HMODULE module, void *engine, void *client_user,
     uint64_t dock_view_last = 0;
     struct sh_friends friends;
     bool friends_started = false;
+    struct sh_input input = {0};   /* dock-steam-input; zeroed so every `goto done` can end it */
     struct sh_web_helper web_helper = {0};   /* dock-web-helper; declared here so every `goto done` finds it set */
     /* ml1990: the public app sets MADEIRA_STEAM_HOST_CEG=1 only for an app
      * whose depot manifests flag CustomExecutable files, and records them in
@@ -900,6 +902,7 @@ int sh_launch(HMODULE module, void *engine, void *client_user,
     if (!call) { result = 43; goto done; }
     sh_friends_init(&friends, module, engine, user, pipe, steamid, appid, layout, o);
     friends_started = true;
+    sh_input_init(&input, module, engine, pipe, appid, expected, layout, o);
     uint64_t begin = o->now_ms(), stopped_at = 0;
     bool seen_running = false, result_received = false, result_rejected = false;
     /* ml1970: a content refusal keeps Valve's client alive while it installs
@@ -1092,6 +1095,7 @@ int sh_launch(HMODULE module, void *engine, void *client_user,
             }
         }
         sh_friends_poll(&friends, running);
+        sh_input_poll(&input, running);
         if (retry_at && !seen_running && o->now_ms() >= retry_at) {
             retry_at = 0;
             call = ((launch_fn)(*(void ***)manager)[2])(manager, &gameid, launch_option, 0, user_arguments);
@@ -1112,6 +1116,7 @@ int sh_launch(HMODULE module, void *engine, void *client_user,
     }
 done:
     if (friends_started) sh_friends_end(&friends);
+    sh_input_end(&input);
     sh_web_helper_end(&web_helper, o);
     view_mirror_restore(&dock_view);   /* dock-steam-views: before the 64-bit restore below (the same key without Wow6432Node) */
     SetConsoleCtrlHandler(on_control, FALSE);

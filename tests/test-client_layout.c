@@ -67,5 +67,18 @@ int main(void)
     assert(!dock_method_is(base, &user, jan->slot_logon_offline, nov->logon_offline));
     assert(!dock_method_is(base, &user, nov->slot_subscribed, jan->subscribed));
     assert(nov->engine_friends == 0x9a8850 && nov->engine_shared == 0x9a9b50 && nov->shared_send == 0x88d020);
-    puts("PASS: exact client selection, unknown/partial/changed hash rejection and mismatched method rejection; friends pinned for January and November only; November slots per layout");
+    /* dock-steam-input: ActivateConfig pinned for November 2026 only, at slot 37. */
+    assert(nov->engine_controller == 0x9a86b0 && nov->controller_activate == 0x7490c0 && nov->slot_activate == 37);
+    assert(!jan->engine_controller && !jan->controller_activate && !jan->slot_activate);
+    assert(!sep->engine_controller && !sep->controller_activate && !sep->slot_activate);
+    void *controller_table[40] = {0}; void **controller = controller_table;
+    controller_table[37] = (void *)(base + nov->controller_activate);
+    assert(dock_method_is(base, &controller, 37, nov->controller_activate));
+    assert(!dock_method_is(base, &controller, 36, nov->controller_activate));
+    assert(!dock_method_is(base, &controller, 37, nov->engine_controller));
+    assert(nov->controller_load == 0x876520 && nov->slot_load == 34 && !jan->controller_load && !sep->slot_load);
+    controller_table[34] = (void *)(base + nov->controller_load);
+    assert(dock_method_is(base, &controller, 34, nov->controller_load));
+    assert(!dock_method_is(base, &controller, 35, nov->controller_load));
+    puts("PASS: exact client selection, unknown/partial/changed hash rejection and mismatched method rejection; friends pinned for January and November only; November slots per layout; Steam Input activation pinned for November only");
 }
